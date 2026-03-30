@@ -21,13 +21,20 @@ class TestGiveWay:
             **kwargs,
         )
         self.env.seed(0)
+        return kwargs
 
-    def test_heuristic(self, n_envs=4):
-        self.setup_env(mirror_passage=False, n_envs=n_envs)
+    def test_heuristic(self, n_envs=4, mirror_passage=False, max_steps=50):
+        all_kwargs = self.setup_env(
+            mirror_passage=mirror_passage,
+            n_envs=n_envs,
+            max_steps=max_steps,
+        )
         all_done = torch.full((n_envs,), False)
         obs = self.env.reset()
         u_range = self.env.agents[0].u_range
         total_rew = torch.zeros((n_envs,))
+        global_reward = torch.zeros(n_envs)
+        total_reward = 0
         while not (total_rew > 17).all():
             obs_agent = obs[0]
             if (obs[1][:, :1] < 0).all():
@@ -38,9 +45,16 @@ class TestGiveWay:
             obs, rews, dones, _ = self.env.step([action_1, action_2])
             for rew in rews:
                 total_rew += rew
+            rewards = torch.stack(rews, dim=1)
+            global_reward[~all_done] += rewards.mean(dim=1)[~all_done]
             if dones.any():
                 # Done envs should have exactly sum of rewards equal to num_agents
-                all_done += dones
+                all_done |= dones
                 for env_index, done in enumerate(dones):
                     if done:
                         self.env.reset_at(env_index)
+
+        mean_global_reward = global_reward.mean(dim=0)
+        total_reward += mean_global_reward
+
+        print(f"Total reward: {total_reward}, kwargs: {all_kwargs}")

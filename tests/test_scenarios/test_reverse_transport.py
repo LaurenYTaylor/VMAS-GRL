@@ -27,12 +27,22 @@ class TestReverseTransport:
             **kwargs,
         )
         self.env.seed(0)
+        kwargs["package_width"] = self.package_width
+        kwargs["package_length"] = self.package_length
+        kwargs["package_mass"] = self.package_mass
+        return kwargs
 
     @pytest.mark.parametrize("n_agents", [5])
-    def test_heuristic(self, n_agents, n_envs=4):
-        self.setup_env(n_agents=n_agents, n_envs=n_envs)
+    def test_heuristic(self, n_agents, n_envs=4, max_steps=50):
+        all_kwargs = self.setup_env(
+            n_agents=n_agents,
+            n_envs=n_envs,
+            max_steps=max_steps,
+        )
         obs = self.env.reset()
         all_done = torch.full((n_envs,), False)
+        global_reward = torch.zeros(n_envs)
+        total_reward = 0
 
         while not all_done.all():
             actions = []
@@ -45,10 +55,14 @@ class TestReverseTransport:
                 )
                 actions.append(action_agent)
             obs, new_rews, dones, _ = self.env.step(actions)
-
+            rewards = torch.stack(new_rews, dim=1)
+            global_reward[~all_done] += rewards.mean(dim=1)[~all_done]
             if dones.any():
-                all_done += dones
+                all_done |= dones
 
                 for env_index, done in enumerate(dones):
                     if done:
                         self.env.reset_at(env_index)
+        mean_global_reward = global_reward.mean(dim=0)
+        total_reward += mean_global_reward
+        print(f"Total reward: {total_reward}, kwargs: {all_kwargs}")

@@ -11,7 +11,12 @@ from vmas import make_env
 
 class TestDispersion:
     def setup_env(
-        self, n_agents: int, share_reward: bool, penalise_by_time: bool, n_envs
+        self,
+        n_agents: int,
+        share_reward: bool,
+        penalise_by_time: bool,
+        n_envs,
+        max_steps: int = 50,
     ) -> None:
         self.n_agents = n_agents
         self.share_reward = share_reward
@@ -27,20 +32,31 @@ class TestDispersion:
             n_agents=self.n_agents,
             share_reward=self.share_reward,
             penalise_by_time=self.penalise_by_time,
+            max_steps=max_steps,
         )
         self.env.seed(0)
+        return {
+            "n_agents": n_agents,
+            "share_reward": share_reward,
+            "penalise_by_time": penalise_by_time,
+            "n_envs": n_envs,
+            "max_steps": max_steps,
+        }
 
     @pytest.mark.parametrize("n_agents", [1, 5, 10])
-    def test_heuristic(self, n_agents, n_envs=4):
-        self.setup_env(
+    def test_heuristic(self, n_agents, n_envs=4, max_steps=50):
+        all_kwargs = self.setup_env(
             n_agents=n_agents,
             share_reward=False,
             penalise_by_time=False,
             n_envs=n_envs,
+            max_steps=max_steps,
         )
         all_done = torch.full((n_envs,), False)
         obs = self.env.reset()
         total_rew = torch.zeros(self.env.num_envs, n_agents)
+        global_reward = torch.zeros(n_envs)
+        total_reward = 0
         while not all_done.all():
             actions = []
             idx = 0
@@ -56,31 +72,42 @@ class TestDispersion:
                 actions.append(action_agent)
 
             obs, rews, dones, _ = self.env.step(actions)
+            rewards = torch.stack(rews, dim=1)
+            global_reward[~all_done] += rewards.mean(dim=1)[~all_done]
             for i in range(n_agents):
                 total_rew[:, i] += rews[i]
             if dones.any():
                 # Done envs should have exactly sum of rewards equal to num_agents
+                print(total_rew[dones].sum(-1).to(torch.long))
+                print(torch.full((dones.sum(),), n_agents))
+                print(n_agents)
                 assert torch.equal(
                     total_rew[dones].sum(-1).to(torch.long),
                     torch.full((dones.sum(),), n_agents),
                 )
                 total_rew[dones] = 0
-                all_done += dones
+                all_done |= dones
                 for env_index, done in enumerate(dones):
                     if done:
                         self.env.reset_at(env_index)
+        mean_global_reward = global_reward.mean(dim=0)
+        total_reward += mean_global_reward
+        print(f"Total reward: {total_reward}, kwargs: {all_kwargs}")
 
     @pytest.mark.parametrize("n_agents", [1, 5, 10, 20])
-    def test_heuristic_share_reward(self, n_agents, n_envs=4):
-        self.setup_env(
+    def test_heuristic_share_reward(self, n_agents, n_envs=4, max_steps=50):
+        all_kwargs = self.setup_env(
             n_agents=n_agents,
             share_reward=True,
             penalise_by_time=False,
             n_envs=n_envs,
+            max_steps=max_steps,
         )
         all_done = torch.full((n_envs,), False)
         obs = self.env.reset()
         total_rew = torch.zeros(self.env.num_envs, n_agents)
+        global_reward = torch.zeros(n_envs)
+        total_reward = 0
         while not all_done.all():
             actions = []
             idx = 0
@@ -96,6 +123,8 @@ class TestDispersion:
                 actions.append(action_agent)
 
             obs, rews, dones, _ = self.env.step(actions)
+            rewards = torch.stack(rews, dim=1)
+            global_reward[~all_done] += rewards.mean(dim=1)[~all_done]
             for i in range(n_agents):
                 total_rew[:, i] += rews[i]
             if dones.any():
@@ -105,7 +134,10 @@ class TestDispersion:
                     torch.full((dones.sum(), n_agents), n_agents).to(torch.float),
                 )
                 total_rew[dones] = 0
-                all_done += dones
+                all_done |= dones
                 for env_index, done in enumerate(dones):
                     if done:
                         self.env.reset_at(env_index)
+        mean_global_reward = global_reward.mean(dim=0)
+        total_reward += mean_global_reward
+        print(f"Total reward: {total_reward}, kwargs: {all_kwargs}")

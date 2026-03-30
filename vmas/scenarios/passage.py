@@ -19,7 +19,7 @@ class Scenario(BaseScenario):
 
         assert self.n_passages >= 1 and self.n_passages <= 20
 
-        self.shaping_factor = 100
+        self.shaping_factor = kwargs.pop("shaping_factor", 100)
 
         self.n_agents = 5
         self.agent_radius = 0.03333

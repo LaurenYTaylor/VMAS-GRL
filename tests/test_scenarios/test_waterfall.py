@@ -9,9 +9,13 @@ from vmas import make_env
 
 
 class TestWaterfall:
-    def setUp(self, n_envs, n_agents) -> None:
+    def setUp(self, n_envs, n_agents, max_steps) -> None:
         self.continuous_actions = True
-
+        self.setup_kwargs = {
+            "n_envs": n_envs,
+            "n_agents": n_agents,
+            "max_steps": max_steps,
+        }
         self.env = make_env(
             scenario="waterfall",
             num_envs=n_envs,
@@ -19,13 +23,17 @@ class TestWaterfall:
             continuous_actions=self.continuous_actions,
             # Environment specific variables
             n_agents=n_agents,
+            max_steps=max_steps,
         )
         self.env.seed(0)
 
-    def test_heuristic(self, n_agents=5, n_envs=4, n_steps=50):
-        self.setUp(n_envs=n_envs, n_agents=n_agents)
+    def test_heuristic(self, n_agents=5, n_envs=4, max_steps=50):
+        self.setUp(n_envs=n_envs, n_agents=n_agents, max_steps=max_steps)
         obs = self.env.reset()
-        for _ in range(n_steps):
+        all_done = torch.zeros(n_envs, dtype=torch.bool)
+        global_reward = torch.zeros(n_envs)
+        total_reward = 0
+        for _ in range(max_steps):
             actions = []
             for i in range(n_agents):
                 obs_agent = obs[i]
@@ -35,4 +43,10 @@ class TestWaterfall:
                     max=self.env.agents[i].u_range,
                 )
                 actions.append(action_agent)
-            obs, new_rews, _, _ = self.env.step(actions)
+            obs, new_rews, dones, _ = self.env.step(actions)
+            rewards = torch.stack(new_rews, dim=1)
+            global_reward[~all_done] += rewards.mean(dim=1)[~all_done]
+            all_done |= dones
+        mean_global_reward = global_reward.mean(dim=0)
+        total_reward += mean_global_reward
+        print(f"Total reward: {total_reward}, kwargs: {self.setup_kwargs}")

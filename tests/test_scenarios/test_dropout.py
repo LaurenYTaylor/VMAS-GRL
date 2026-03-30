@@ -16,6 +16,7 @@ class TestDropout:
         n_agents: int,
         num_envs: int,
         energy_coeff: float = DEFAULT_ENERGY_COEFF,
+        max_steps: int = 50,
     ) -> None:
         self.n_agents = n_agents
         self.energy_coeff = energy_coeff
@@ -30,13 +31,24 @@ class TestDropout:
             # Environment specific variables
             n_agents=self.n_agents,
             energy_coeff=self.energy_coeff,
+            max_steps=max_steps,
         )
         self.env.seed(0)
+        return {
+            "n_agents": n_agents,
+            "num_envs": num_envs,
+            "energy_coeff": energy_coeff,
+            "max_steps": max_steps,
+        }
 
     # Test that one agent can always reach the goal no matter the conditions
     @pytest.mark.parametrize("n_agents", [1, 5])
-    def test_heuristic(self, n_agents, n_envs=4):
-        self.setup_env(n_agents=n_agents, num_envs=n_envs)
+    def test_heuristic(self, n_agents, n_envs=4, max_steps=50):
+        all_kwargs = self.setup_env(
+            n_agents=n_agents,
+            num_envs=n_envs,
+            max_steps=max_steps,
+        )
 
         obs = self.env.reset()
         total_rew = torch.zeros(self.env.num_envs)
@@ -48,7 +60,9 @@ class TestDropout:
             if torch.linalg.vector_norm(obs_agent[:, -3:-1], dim=1)[0] < current_min:
                 current_min = torch.linalg.vector_norm(obs_agent[:, -3:-1], dim=1)[0]
                 best_i = i
-
+        all_done = torch.zeros(n_envs, dtype=torch.bool)
+        global_reward = torch.zeros(n_envs)
+        total_reward = 0
         done = False
         while not done:
             obs_agent = obs[best_i]
@@ -67,11 +81,17 @@ class TestDropout:
                     actions.append(action_agent)
 
             obs, new_rews, dones, _ = self.env.step(actions)
+            rewards = torch.stack(new_rews, dim=1)
+            global_reward[~all_done] += rewards.mean(dim=1)[~all_done]
+            all_done |= dones
             for j in range(self.n_agents):
                 assert torch.equal(new_rews[0], new_rews[j])
             total_rew += new_rews[0]
             assert (total_rew[dones] > 0).all()
             done = dones.any()
+        mean_global_reward = global_reward.mean(dim=0)
+        total_reward += mean_global_reward
+        print(f"Total reward: {total_reward}, kwargs: {all_kwargs}")
 
     # Test that one agent can always reach the goal no matter the conditions
     @pytest.mark.parametrize("n_agents", [1, 5])

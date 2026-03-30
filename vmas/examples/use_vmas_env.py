@@ -4,6 +4,7 @@
 #  LICENSE file in the root directory of this source tree.
 import random
 import time
+from pathlib import Path
 
 import torch
 
@@ -35,6 +36,10 @@ def use_vmas_env(
     continuous_actions: bool = True,
     visualize_render: bool = True,
     dict_spaces: bool = True,
+    return_total_reward: bool = False,
+    verbose: bool = True,
+    video_name: str = None,
+    video_dir: str = None,
     **kwargs,
 ):
     """Example function to use a vmas environment
@@ -51,6 +56,10 @@ def use_vmas_env(
         visualize_render (bool, optional): Whether to visualize the render. Defaults to ``True``.
         dict_spaces (bool, optional): Weather to return obs, rewards, and infos as dictionaries with agent names.
             By default, they are lists of len # of agents
+        return_total_reward (bool, optional): Whether to return the cumulative mean global reward.
+        verbose (bool, optional): Whether to print per-step and timing information.
+        video_name (str, optional): Output video base name when saving renders.
+        video_dir (str, optional): Output directory for saved videos.
         kwargs (dict, optional): Keyword arguments to pass to the scenario
 
     Returns:
@@ -69,14 +78,19 @@ def use_vmas_env(
         # Environment specific variables
         **kwargs,
     )
-
+    env.seed(0)
+    print(kwargs)
     frame_list = []  # For creating a gif
     init_time = time.time()
     step = 0
+    all_done = torch.zeros(num_envs, dtype=torch.bool, device=env.device)
+    global_reward = torch.zeros(num_envs, device=env.device)
+    total_reward = 0.0
 
     for _ in range(n_steps):
         step += 1
-        print(f"Step {step}")
+        if verbose:
+            print(f"Step {step}")
 
         # VMAS actions can be either a list of tensors (one per agent)
         # or a dict of tensors (one entry per agent with its name as key)
@@ -95,6 +109,14 @@ def use_vmas_env(
                 actions.append(action)
 
         obs, rews, dones, info = env.step(actions)
+        reward_values = list(rews.values()) if isinstance(rews, dict) else rews
+        try:
+            rewards = torch.stack(reward_values, dim=1)
+            global_reward[~all_done] += rewards.mean(dim=1)[~all_done]
+        except RuntimeError:
+            rewards = torch.stack(reward_values, dim=1).squeeze(-1)
+            global_reward[~all_done] += rewards.mean(dim=1)[~all_done]
+        all_done |= dones
 
         if render:
             frame = env.render(
@@ -105,14 +127,28 @@ def use_vmas_env(
             if save_render:
                 frame_list.append(frame)
 
+    mean_global_reward = global_reward.mean(dim=0)
+    total_reward += float(mean_global_reward.item())
+
     total_time = time.time() - init_time
-    print(
-        f"It took: {total_time}s for {n_steps} steps of {num_envs} parallel environments on device {device} "
-        f"for {scenario_name} scenario."
-    )
+    if verbose:
+        print(
+            f"It took: {total_time}s for {n_steps} steps of {num_envs} parallel environments on device {device} "
+            f"for {scenario_name} scenario."
+        )
+        print(f"Total reward: {total_reward}")
 
     if render and save_render:
-        save_video(scenario_name, frame_list, fps=1 / env.scenario.world.dt)
+        output_name = video_name or scenario_name
+        if video_dir is not None:
+            output_path = Path(video_dir)
+            output_path.mkdir(parents=True, exist_ok=True)
+            output_name = str(output_path / output_name)
+        fps = max(1, int(round(1 / env.scenario.world.dt)))
+        save_video(output_name, frame_list, fps=fps)
+
+    if return_total_reward:
+        return total_reward
 
 
 if __name__ == "__main__":

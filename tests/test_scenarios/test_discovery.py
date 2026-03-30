@@ -23,16 +23,25 @@ class TestDiscovery:
             **kwargs,
         )
         self.env.seed(0)
+        return kwargs
 
     @pytest.mark.parametrize("n_agents", [1, 4])
     @pytest.mark.parametrize("agent_lidar", [True, False])
-    def test_heuristic(self, n_agents, agent_lidar, n_steps=50, n_envs=4):
-        self.setup_env(n_agents=n_agents, n_envs=n_envs, use_agent_lidar=agent_lidar)
+    def test_heuristic(self, n_agents, agent_lidar, max_steps=50, n_envs=4):
+        all_kwargs = self.setup_env(
+            n_agents=n_agents,
+            n_envs=n_envs,
+            use_agent_lidar=agent_lidar,
+            max_steps=max_steps,
+        )
         policy = discovery.HeuristicPolicy(True)
-
+        import torch
         obs = self.env.reset()
 
-        for _ in range(n_steps):
+        all_done = torch.zeros(n_envs, dtype=torch.bool)
+        global_reward = torch.zeros(n_envs)
+        total_reward=0
+        for _ in range(max_steps):
             actions = []
             for i in range(n_agents):
                 obs_agent = obs[i]
@@ -44,3 +53,9 @@ class TestDiscovery:
                 actions.append(action_agent)
 
             obs, new_rews, dones, _ = self.env.step(actions)
+            rewards = torch.stack(new_rews, dim=1)
+            global_reward[~all_done] += rewards.mean(dim=1)[~all_done]
+            all_done |= dones
+        mean_global_reward = global_reward.mean(dim=0)
+        total_reward += mean_global_reward
+        print(f"Total reward: {total_reward}, kwargs: {all_kwargs}")
